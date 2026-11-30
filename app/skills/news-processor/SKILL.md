@@ -117,9 +117,11 @@ cd app && npx tsx scripts/hermes/deploy-ready.ts
 - `save-summary.ts` — **один** вызов LLM: русский заголовок + выжимка (JSON),
   `status='summarized'`, `modelUsed`; без шага перевода.
 - `deploy-ready.ts` — единственная публикация: `planPublication()` проверяет
-  зафиксированный выпуск дня и остаток бюджета, пишет `status='published'`,
-  `platformPublishedAt` и счётчики. Отказ — с причиной
-  (`already-published-today`, `daily-budget-exhausted`, `no-ready-articles`).
+  остаток дневного бюджета, пишет `status='published'`, `platformPublishedAt` и
+  счётчики. Отказ — с причиной (`budget-exhausted`, `no-ready-articles`,
+  `below-publish-floor`). Каталог `invention_tools.lastVerifiedAt` обновляется
+  не чаще `CATALOG_REFRESH_HOURS` (24 ч) и под `lock_timeout = '5s'`: занятый
+  каталог даёт предупреждение, карточки всё равно публикуются.
 
 ### Шаг 7: дайджест (`daily-digest.ts`, cron 08:00 предпросмотр / 09:00 МСК)
 

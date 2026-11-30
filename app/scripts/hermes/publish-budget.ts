@@ -211,6 +211,51 @@ export function publishScoreFloor(
   return envLimit(raw, PUBLISH_SCORE_FLOOR, "PUBLISH_SCORE_FLOOR");
 }
 
+/** Default catalog refresh cadence: `invention_tools.lastVerifiedAt` moves once a day. */
+export const CATALOG_REFRESH_HOURS = 24;
+
+/**
+ * `CATALOG_REFRESH_HOURS` from env: how often the catalog verification stamp
+ * may be rewritten. Default 24 hours, `0` means "every run".
+ *
+ * Unlike DAILY_BUDGET, a bad value is NOT a start-up error. The stamp is
+ * decorative — it only says "checked recently" on the catalog cards — and a
+ * typo here must not become a new way for the pipeline to stop publishing, so
+ * an unreadable value falls back to the default.
+ */
+export function catalogRefreshHours(
+  raw: string | undefined = process.env.CATALOG_REFRESH_HOURS,
+): number {
+  const value = (raw ?? "").trim();
+  if (!/^\d+$/.test(value)) return CATALOG_REFRESH_HOURS;
+  const parsed = Number.parseInt(value, 10);
+  return Number.isSafeInteger(parsed) ? parsed : CATALOG_REFRESH_HOURS;
+}
+
+/**
+ * Should the catalog stamp be rewritten now?
+ *
+ * True when the catalog has never been stamped (no rows, or `lastVerifiedAt`
+ * is null) or the newest stamp is at least `hours` old. A stamp in the future
+ * (the server clock moved back) counts as fresh: re-stamping would not make the
+ * cards any more verified, and treating it as stale would turn a clock skew
+ * into a full-catalog UPDATE on every run — exactly the write that parked
+ * concurrent runs on a row lock on prod.
+ */
+export function shouldRefreshCatalog(input: {
+  lastVerifiedAt: Date | null | undefined;
+  now: Date;
+  hours?: number;
+}): boolean {
+  const hours =
+    typeof input.hours === "number" && Number.isFinite(input.hours) && input.hours >= 0
+      ? input.hours
+      : CATALOG_REFRESH_HOURS;
+  const last = input.lastVerifiedAt;
+  if (!(last instanceof Date) || Number.isNaN(last.getTime())) return true;
+  return input.now.getTime() - last.getTime() >= hours * 3_600_000;
+}
+
 /** Tokens spent by a usage record: input + output, the number the limit counts. */
 export function tokenBudgetSpent(
   usage: { inputTokens?: unknown; outputTokens?: unknown } | null | undefined,
