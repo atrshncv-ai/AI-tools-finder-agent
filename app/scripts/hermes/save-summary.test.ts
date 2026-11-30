@@ -7,7 +7,7 @@
  * a separate agreed limit and is not touched by this prompt.
  */
 import { describe, expect, it } from "vitest";
-import { summarizeWithChain } from "./save-summary";
+import { isUsableSummaryDraft, summarizeWithChain } from "./save-summary";
 import type { ChatResult, CompleteJson } from "../../api/ai/providers/types";
 
 const SUMMARY_JSON = JSON.stringify({
@@ -74,5 +74,48 @@ describe("summary prompt: 400–500 characters in 2–3 dense sentences", () => 
     expect(prompt).toContain("400–500");
     expect(prompt).toMatch(/текста мало/i);
     expect(prompt).toMatch(/не додумывай/i);
+  });
+});
+
+/**
+ * The production defect: a 29-character Russian headline was judged by the
+ * 40-character floor meant for extracted articles, so the whole draft was
+ * refused as «The provider returned an unusable summary». The chain must return
+ * such a draft, and the pipeline gate must accept it — while still refusing a
+ * 39-character *summary*, which is what the floor is actually for.
+ */
+describe("summary acceptance: a short Russian title is not a refusal", () => {
+  const SHORT_TITLE = "GraphRAG: за пределами поиска";
+  const GOOD_SUMMARY =
+    "GraphRAG собирает ответы по графу связей между документами, а не по плоскому индексу. " +
+    "Подход сокращает число ложных срабатываний и лучше держит многошаговые вопросы.";
+
+  it("summarizeWithChain returns a draft for valid JSON with a short title", async () => {
+    const completeJson: CompleteJson = async () => ({
+      text: JSON.stringify({ title_ru: SHORT_TITLE, summary: GOOD_SUMMARY }),
+      provider: "gigachat",
+      model: "GigaChat",
+      usage: { inputTokens: 5, outputTokens: 5 },
+    });
+
+    const draft = await summarizeWithChain(
+      { title: "GraphRAG: beyond retrieval", content: "GraphRAG builds a graph over documents.", source: "arxiv" },
+      completeJson,
+    );
+
+    expect(draft.titleRu).toBe(SHORT_TITLE);
+    expect(draft.summary).toBe(GOOD_SUMMARY);
+    // The gate the pipeline applies to that draft accepts it.
+    expect(isUsableSummaryDraft({ titleRu: draft.titleRu, summary: draft.summary })).toBe(true);
+  });
+
+  it("the pipeline gate still refuses a 39-character summary", () => {
+    const short = "Модель точнее угадывает укладку белков.";
+    expect(short).toHaveLength(39);
+    expect(isUsableSummaryDraft({ titleRu: SHORT_TITLE, summary: short })).toBe(false);
+  });
+
+  it("the pipeline gate still refuses an empty title", () => {
+    expect(isUsableSummaryDraft({ titleRu: "  ", summary: GOOD_SUMMARY })).toBe(false);
   });
 });

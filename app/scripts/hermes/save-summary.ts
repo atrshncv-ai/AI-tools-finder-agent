@@ -39,7 +39,7 @@ import { isYoutubeUrl, fetchYoutubeTranscript } from "./youtube-transcript";
 import { isDescriptionOnlyVideo } from "./youtube-policy";
 import { ssrfCheck } from "../../api/lib/url-safety";
 import { extractArticleText } from "./article-content";
-import { isGarbageText, isUnusableExtractedContent } from "./content-quality";
+import { isGarbageText, isGarbageTitle, isUnusableExtractedContent } from "./content-quality";
 import { resolveSection } from "../../api/lib/section-resolve";
 
 function normalizeSpace(text: string): string {
@@ -206,6 +206,16 @@ function parseSummaryJson(raw: string): { titleRu: string; summary: string } | n
     return null;
   }
   return { titleRu: parsed.title_ru.trim(), summary: parsed.summary.trim() };
+}
+
+/**
+ * The answer gate: the Russian title is judged by what it is — a headline — and
+ * the summary by what it is — an article-length text. Judging BOTH with the
+ * 40-character floor of `isGarbageText` refused valid cards as «unusable
+ * summary»: «GraphRAG: за пределами поиска» is 29 characters and normal.
+ */
+export function isUsableSummaryDraft(draft: { titleRu: string; summary: string }): boolean {
+  return !isGarbageTitle(draft.titleRu) && !isGarbageText(draft.summary);
 }
 
 /**
@@ -538,7 +548,7 @@ async function main() {
     detailedSummary = "";
     modelUsed = draft.model || modelUsed;
 
-    if (isGarbageText(summary) || isGarbageText(titleRu)) {
+    if (!isUsableSummaryDraft({ titleRu, summary })) {
       console.error("[save-summary] The provider returned an unusable summary");
       process.exit(1);
     }
