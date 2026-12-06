@@ -10,6 +10,7 @@ import {
   deployCards,
   planPublication,
   refreshCatalogIfStale,
+  runCli,
   type CatalogStore,
   type ReadyArticle,
 } from "./deploy-ready";
@@ -325,5 +326,76 @@ describe("deploy-ready: источник — таймаут на уровне и
 
   it("не обновляет каталог при нуле опубликованных карточек", () => {
     expect(source).toContain("deployed > 0");
+  });
+});
+
+/**
+ * On prod (2026-12-06) deploy-ready.ts finished its SQL — `update
+ * pipeline_state` was the last statement — and then stayed alive for minutes
+ * holding a pooled connection. ralph-loop.sh waited for that process and the
+ * cycle stopped: nothing published, nothing in the log.
+ *
+ * Two guarantees pin the fix: the loop bounds one pass with `timeout 90` and a
+ * timeout is a WARN that lets the cycle continue, and the script exits
+ * explicitly once its result is printed instead of waiting for idle handles.
+ */
+describe("ralph-loop: deploy-ready под жёстким таймаутом", () => {
+  const source = fs.readFileSync(path.resolve(import.meta.dirname, "ralph-loop.sh"), "utf-8");
+
+  it("вызов обёрнут timeout с пределом 90 секунд", () => {
+    expect(source).toMatch(
+      /timeout\s+(90|"\$DEPLOY_TIMEOUT_SECS")\s+npx tsx scripts\/hermes\/deploy-ready\.ts/,
+    );
+    expect(source).toMatch(/DEPLOY_TIMEOUT_SECS=90\b/);
+  });
+
+  it("сработавший таймаут — WARN в лог, а не провал цикла", () => {
+    expect(source).toMatch(/DEPLOY_CODE"?\s*-eq 124/);
+    expect(source).toContain("WARN: deploy-ready timed out");
+    // Returning non-zero would take the loop's error branch (ERROR + sleep +
+    // continue); the pass is retried on the next cycle, the cycle goes on.
+    expect(source).toMatch(/WARN: deploy-ready timed out[\s\S]{0,200}?return 0/);
+  });
+});
+
+describe("deploy-ready: процесс завершается сам после печати результата", () => {
+  const source = fs.readFileSync(path.resolve(import.meta.dirname, "deploy-ready.ts"), "utf-8");
+
+  it("успешный проход: результат напечатан и вызван process.exit(0)", async () => {
+    const run = vi.fn(async () => {});
+    const exit = vi.fn();
+    const flush = vi.fn(async () => {});
+
+    await runCli({ run, exit, flush });
+
+    expect(run).toHaveBeenCalledTimes(1);
+    // Flushed before the exit: `$(...)` in the loop is a pipe, and an early
+    // exit would hand ralph-loop.sh an empty JSON line.
+    expect(flush).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(0);
+  });
+
+  it("неуспешный проход: ошибка напечатана и вызван process.exit(1)", async () => {
+    const run = vi.fn(async () => {
+      throw new Error("connection terminated unexpectedly");
+    });
+    const exit = vi.fn();
+    const flush = vi.fn(async () => {});
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      await runCli({ run, exit, flush });
+
+      expect(flush).toHaveBeenCalledTimes(1);
+      expect(exit).toHaveBeenCalledWith(1);
+      expect(errSpy).toHaveBeenCalledTimes(1);
+      expect(String(errSpy.mock.calls[0][0])).toContain("Fatal error");
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
+  it("прямой запуск идёт через runCli, а не через голый main()", () => {
+    expect(source).toMatch(/if \(invokedDirectly\) \{\s*void runCli\(\);/);
   });
 });

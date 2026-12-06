@@ -45,13 +45,29 @@ print("" if value is None else (str(value).lower() if isinstance(value, bool) el
 ' "$1" "$2" 2>/dev/null
 }
 
+# A hung deploy-ready must not stop the cycle (prod, 2026-12-06): the process
+# finished its SQL — `update pipeline_state` was the last statement — and then
+# stayed alive for minutes holding a pooled connection, so the loop waited with
+# it and nothing published. One pass is capped at DEPLOY_TIMEOUT_SECS; a timeout
+# is a WARN, not a failure: the cards stay 'summarized' and the next pass
+# publishes them.
+DEPLOY_TIMEOUT_SECS=90
+
 # Publish every card that is summarized right now, within the day's remaining
 # budget. Called after each successful summary and once more at the end of the
 # cycle, so a card ready at 17:00 is on the dashboard at 17:00.
 publish_ready() {
   DEPLOY_ERR=$(mktemp)
-  DEPLOY_OUT=$(npx tsx scripts/hermes/deploy-ready.ts 2>"$DEPLOY_ERR")
+  DEPLOY_OUT=$(timeout "$DEPLOY_TIMEOUT_SECS" npx tsx scripts/hermes/deploy-ready.ts 2>"$DEPLOY_ERR")
   DEPLOY_CODE=$?
+  if [ "$DEPLOY_CODE" -eq 124 ] || [ "$DEPLOY_CODE" -eq 137 ]; then
+    # 124 is timeout(1)'s own code, 137 means the pass was killed outright.
+    cat "$DEPLOY_ERR" >&2
+    rm -f "$DEPLOY_ERR"
+    DEPLOY_OUT=""
+    log "WARN: deploy-ready timed out after ${DEPLOY_TIMEOUT_SECS}s — killed, cards stay summarized, next pass retries"
+    return 0
+  fi
   if [ $DEPLOY_CODE -ne 0 ]; then
     cat "$DEPLOY_ERR" >&2
     rm -f "$DEPLOY_ERR"

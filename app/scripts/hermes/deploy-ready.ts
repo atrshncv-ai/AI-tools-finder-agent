@@ -387,12 +387,62 @@ async function main(): Promise<void> {
   }
 }
 
+/** Resolve once whatever was already written has reached the pipe or the file. */
+function flushStream(stream: NodeJS.WriteStream): Promise<void> {
+  // `$(...)` in ralph-loop.sh is a pipe, and a pipe buffers in user space:
+  // exiting while `writableLength > 0` would cut the JSON line the loop parses.
+  if (stream.writableLength === 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    stream.write("", () => resolve());
+  });
+}
+
+async function flushOutput(): Promise<void> {
+  await flushStream(process.stdout);
+  await flushStream(process.stderr);
+}
+
+/**
+ * Run the publication, print the result and end the process explicitly.
+ *
+ * The pool keeps idle clients open, so a finished run would keep the event loop
+ * alive until the sockets time out. On prod (2026-12-06) the process outlived
+ * its last statement (`update pipeline_state`) by minutes while ralph-loop.sh
+ * waited for it. `process.exitCode` does not help here — only an explicit exit
+ * drops the handles — and stdout/stderr are flushed first, so the loop still
+ * gets the JSON line.
+ */
+export async function runCli(
+  deps: {
+    run?: () => Promise<void>;
+    exit?: (code: number) => void;
+    flush?: () => Promise<void>;
+  } = {},
+): Promise<void> {
+  const run = deps.run ?? main;
+  const exit = deps.exit ?? ((code: number) => process.exit(code));
+  const flush = deps.flush ?? flushOutput;
+
+  let code = 0;
+  try {
+    await run();
+  } catch (err) {
+    code = 1;
+    console.error("[deploy-ready] Fatal error:", err);
+  }
+
+  try {
+    await flush();
+  } catch {
+    // Output is already in the kernel's hands: a broken pipe must not stop the
+    // exit that this whole path exists for.
+  }
+  exit(code);
+}
+
 // Only auto-run when executed directly (npx tsx .../deploy-ready.ts).
 // Importing this module (e.g. from vitest) must not touch the DB.
 const invokedDirectly = (process.argv[1] ?? "").endsWith("deploy-ready.ts");
 if (invokedDirectly) {
-  main().catch((err) => {
-    console.error("[deploy-ready] Fatal error:", err);
-    process.exit(1);
-  });
+  void runCli();
 }
