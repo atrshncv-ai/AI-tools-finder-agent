@@ -66,6 +66,17 @@ const TIER1_SOURCES = new Set([
   "quanta",
   // Second wave, owner-verified 2026-11-23:
   "mit-news-ai",
+  // The rest of the Nature/Cell journal family the collector reads. Without
+  // these entries the oldest-science feeds scored 0 for authority, so a
+  // judge-approved paper could not reach the 35 publication floor (prod
+  // incident 5–6 Dec: 22 approved, 4 published).
+  "nature-biotechnology",
+  "nature-chemistry",
+  "nature-materials",
+  "nature-machine-intelligence",
+  "nature-methods",
+  "cell-systems",
+  "patterns",
 ]);
 
 const TIER2_SOURCES = new Set([
@@ -92,6 +103,22 @@ const TIER2_SOURCES = new Set([
   "bair-berkeley",
   "aws-machine-learning",
   "rdworldonline",
+  // Preprint servers and targeted PubMed searches: peer-review status is not
+  // ours to judge here, but the outlet is authoritative enough to outrank
+  // aggregators. Prod 5–6 Dec: biorxiv/pubmed-* were untiered and scored 0–25.
+  "biorxiv",
+  "medrxiv",
+  "pubmed-ai-imaging",
+  "pubmed-ai-genomics",
+  "pubmed-ai-drug-discovery",
+  // arXiv category feeds the collector requests directly (the generic arXiv
+  // feeds above are already tier 2).
+  "arxiv-q-bio-bm",
+  "arxiv-cond-mat-mtrl-sci",
+  "arxiv-ai-q-bio-bm",
+  "arxiv-ai-mtrl-sci",
+  // Russian popular science, same weight as naked-science.
+  "n-plus-one",
 ]);
 
 const TIER3_SOURCES = new Set([
@@ -106,6 +133,8 @@ const TIER3_SOURCES = new Set([
   "futurity",
   "the-decoder",
   "unite-ai",
+  // Russian community hub: mass AI news, same weight as the outlets above.
+  "habr-ai",
 ]);
 
 /**

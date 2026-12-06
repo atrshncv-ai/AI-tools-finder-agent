@@ -32,13 +32,17 @@
  *   +10  Open source license (MIT / Apache-2.0)
  *
  * Science scoring matrix:
- *   +45  Tier-1 source (Nature, Science, Lancet, Cell,
- *        OpenAI/Anthropic/Google/DeepMind lab blog)
- *   +30  Tier-2 source (NeurIPS/CVPR/ICLR, HuggingFace Blog, MIT Tech Review)
+ *   +45  Tier-1 source (Nature/Science/Cell families, lab blogs)
+ *   +30  Tier-2 source (PubMed AI searches, bioRxiv/medRxiv, MIT Tech Review)
+ *   +15  Tier-3 source (mass AI news)
  *   +35  ArXiv preprint WITH open code / model / dataset
  *   +10  ArXiv preprint WITHOUT open code
  *   +20  High Altmetric score (>= 50) — proxy for active scientific discussion
  *   +15  Topic bonus: AI x chemistry/materials/biology/medicine/physics
+ *   +20  Resolved science content with an explicit AI signal
+ *   +15  Explicit AI signal in title/lead when the material is NOT resolved to
+ *        a science section — one AI award per material, never both (a Tier-2
+ *        outlet then reaches 45, over the 35 floor)
  *
  * Gate: a score >= SCORE_GATE is approved on its own; a judge-confirmed topic
  * is approved from PUBLISH_SCORE_FLOOR (35) up, so thematic 40-45 materials
@@ -127,9 +131,24 @@ export function sourceAuthorityPoints(source: string): number {
 export const SCIENCE_AI_RELEVANCE_POINTS = 20;
 
 /**
- * Points an AI-signal science material earns from its source: authority tier
- * plus the AI×science relevance bonus. Tier-3 sources land exactly on the 35
- * publication floor (15 + 20); tier-2 drug-discovery outlets clear it (30 + 20).
+ * Explicit AI-signal bonus for a science-outlet material that is NOT resolved
+ * to a science section. The +20 award above only fires for resolved science
+ * content, so an approved Tier-2 outlet item landed on its authority weight
+ * alone (30) and was cut by the 35 floor — prod incident 5–6 Dec: 22 judged
+ * materials approved, 4 published. Tier-2 + 15 = 45.
+ *
+ * The signal is read from title + saved RSS lead, the same pair stage A saw;
+ * the page body stays out of relevance decisions (see relevanceEvidence).
+ * The two AI awards are alternatives, never both: one signal is counted once.
+ */
+export const SCIENCE_AI_SIGNAL_POINTS = 15;
+
+/**
+ * Points an AI-signal material resolved to science earns from its source:
+ * authority tier plus the AI×science relevance bonus. Tier-3 sources land
+ * exactly on the 35 publication floor (15 + 20); tier-2 outlets clear it
+ * (30 + 20). A material outside a science section earns the +15 AI-signal
+ * award instead (see SCIENCE_AI_SIGNAL_POINTS).
  */
 export function scienceSourceScore(source: string): number {
   return sourceAuthorityPoints(source) + SCIENCE_AI_RELEVANCE_POINTS;
@@ -821,6 +840,17 @@ export async function evaluate(article: {
         criterion: "science-ai-relevance",
         points: SCIENCE_AI_RELEVANCE_POINTS,
         evidence: "explicit AI/ML signal in science-resolved content",
+      });
+    } else if (hasExplicitAiSignal(`${article.title} ${article.lead ?? ""}`)) {
+      // The material is from a science outlet but resolves to ai-news (an
+      // engineering desk, a methods paper about imaging hardware): the +20
+      // above would be a lie, yet authority alone puts a Tier-2 item at 30,
+      // under the 35 floor. The explicit signal itself is the award.
+      score += SCIENCE_AI_SIGNAL_POINTS;
+      breakdown.push({
+        criterion: "science-ai-signal",
+        points: SCIENCE_AI_SIGNAL_POINTS,
+        evidence: "explicit AI/ML term in title or saved lead",
       });
     }
 
